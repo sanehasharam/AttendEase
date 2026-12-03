@@ -1538,6 +1538,7 @@ function AttendanceHistory({ records, users, subjects, title, role, classes = []
   const [status, setStatus] = useState('all')
   const [query, setQuery] = useState('')
   const [reportMessage, setReportMessage] = useState('')
+  const [isExportingPdf, setIsExportingPdf] = useState(false)
   const invalidDateRange = Boolean(startDate && endDate && startDate > endDate)
   const normalizedQuery = query.trim().toLowerCase()
   const filteredRecords = records
@@ -1587,7 +1588,11 @@ function AttendanceHistory({ records, users, subjects, title, role, classes = []
   }
 
   async function exportPdf() {
+    if (isExportingPdf) return
+
     const generatedAt = new Date().toLocaleString()
+    setIsExportingPdf(true)
+    setReportMessage('Generating PDF...')
     try {
       const [{ jsPDF }, { default: autoTable }] = await Promise.all([
         import('jspdf'),
@@ -1629,6 +1634,8 @@ function AttendanceHistory({ records, users, subjects, title, role, classes = []
     } catch (error) {
       console.error('Could not generate attendance PDF:', error)
       setReportMessage('PDF export failed. Please try again.')
+    } finally {
+      setIsExportingPdf(false)
     }
   }
 
@@ -1667,9 +1674,9 @@ function AttendanceHistory({ records, users, subjects, title, role, classes = []
         <div><strong>Download this filtered report</strong><span>Includes role-specific summaries and the generation date.</span></div>
         <div className="attendance-report-actions">
           <button className="button button-secondary" disabled={!visibleRecords.length} onClick={exportCsv} type="button">Download CSV</button>
-          <button className="button button-primary" disabled={!visibleRecords.length} onClick={exportPdf} type="button">Download PDF</button>
+          <button aria-busy={isExportingPdf} className="button button-primary" disabled={!visibleRecords.length || isExportingPdf} onClick={exportPdf} type="button">{isExportingPdf ? 'Generating PDF...' : 'Download PDF'}</button>
         </div>
-        {reportMessage && <p className={reportMessage.includes('failed') ? 'form-error' : 'form-success'} role="status">{reportMessage}</p>}
+        {reportMessage && <p className={isExportingPdf ? 'form-pending' : reportMessage.includes('failed') ? 'form-error' : 'form-success'} role="status">{reportMessage}</p>}
       </div>
       <AttendanceReportSummary sections={reportSections} />
       <AttendanceTable records={visibleRecords} users={users} subjects={subjects} showStudent={showStudent} />
