@@ -8,6 +8,10 @@ AttendEase is a role-based attendance management demo built as a React single-pa
 - **Institution management:** manage people, classes, subjects, and faculty assignments; review institution-wide attendance insights.
 - **Attendance sessions:** faculty select a class and subject, mark attendance, and edit saved sessions without creating duplicate sessions.
 - **Attendance analytics and alerts:** subject and monthly summaries, class-level insights, low-attendance alerts, and a 75% shortage calculator.
+- **Student profiles:** editable roll number, email, department, semester, profile images, assigned subjects, and attendance summary.
+- **Notifications and shared state:** Context-backed authentication and theme state, plus persistent notifications for attendance changes, eligibility thresholds, and correction decisions.
+- **People search and class analytics:** debounced directory search across name, user ID, email, and department; sortable and filterable class-performance insights.
+- **Local profile management:** student profile changes are saved alongside the demo data in browser `localStorage`; no separate API server is required.
 - **History and reports:** filter attendance by subject, date range, month, status, and search text; export the filtered report as CSV or PDF.
 - **Correction requests:** students request a correction for a saved record; assigned faculty explicitly approve a corrected Present or Absent status, and administrators can review request status.
 - **Browser persistence:** demo users, academic data, attendance, correction history, and theme preference persist in `localStorage`. Data is synchronized between tabs in the same browser.
@@ -35,11 +39,14 @@ npm.cmd --prefix attendease-react run dev
 
 Open the local URL printed by Vite (by default, <http://localhost:5173/>). PowerShell users can use `npm.cmd` if the `npm` command is blocked by script execution policy. On macOS or Linux, replace `npm.cmd` with `npm`.
 
+The complete demo, including student profile management, can be deployed as a static site on GitHub Pages. Profile fields, accounts, attendance, correction requests, notifications, and preferences remain local to each browser in `localStorage`; no separate backend deployment is required. This is not server-side authentication or shared institutional storage.
+
 To check the production bundle and lint the source:
 
 ```powershell
 npm.cmd --prefix attendease-react run build
 npm.cmd --prefix attendease-react run lint
+npm.cmd --prefix attendease-react test
 ```
 
 To preview a production build locally, run the build first and then:

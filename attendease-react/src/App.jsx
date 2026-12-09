@@ -1,6 +1,18 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
-import { initialData, isApplicationData, isRole, readApplicationState } from './data.js'
+import {
+  createStudentProfile,
+  initialData,
+  isApplicationData,
+  isRole,
+  isStudentProfile,
+  readApplicationState,
+  studentProfileImages,
+  updateStudentProfile,
+} from './data.js'
+import { AuthContext, useAuth } from './AuthContext.jsx'
+import { NotificationContext, useNotifications } from './NotificationContext.jsx'
+import { ThemeContext, useTheme } from './ThemeContext.jsx'
 import './App.css'
 
 const TODAY = formatLocalDate(new Date())
@@ -130,12 +142,127 @@ function getEligibleInstitutionRecords(data) {
   ))
 }
 
+function getAttendanceNotifications(previousData, nextData) {
+  const notifications = []
+  const previousRecords = new Map(
+    getEligibleInstitutionRecords(previousData).map((record) => [
+      `${record.date}|${record.subjectId}|${record.studentId}`,
+      record.status.toLowerCase(),
+    ]),
+  )
+  const nextRecords = new Map(
+    getEligibleInstitutionRecords(nextData).map((record) => [
+      `${record.date}|${record.subjectId}|${record.studentId}`,
+      record.status.toLowerCase(),
+    ]),
+  )
+  const changedSessions = new Map()
+  for (const [key, status] of nextRecords) {
+    if (previousRecords.get(key) === status) continue
+    const [date, subjectId, studentId] = key.split('|')
+    const sessionKey = `${date}|${subjectId}`
+    const session = changedSessions.get(sessionKey) ?? { date, subjectId, studentIds: [] }
+    session.studentIds.push(studentId)
+    changedSessions.set(sessionKey, session)
+  }
+  for (const session of changedSessions.values()) {
+    const subject = nextData.subjects.find((item) => item.id === session.subjectId)
+    notifications.push({
+      message: `Attendance updated for ${subject?.name ?? session.subjectId} on ${formatDate(session.date)}.`,
+      studentIds: session.studentIds,
+      audienceRoles: ['admin', 'faculty', 'student'],
+    })
+  }
+
+  for (const student of nextData.users.filter((item) => item.role === 'student')) {
+    const previousStudent = previousData.users.find((item) => item.username === student.username)
+    const previousPlans = new Map(
+      getStudentSubjectPlans(previousData, previousStudent ?? student, previousData.subjects)
+        .map((plan) => [plan.subject.id, plan]),
+    )
+    for (const plan of getStudentSubjectPlans(nextData, student, nextData.subjects)) {
+      const previousPlan = previousPlans.get(plan.subject.id)
+      if (!plan.total || (previousPlan?.total && previousPlan.belowThreshold === plan.belowThreshold)) continue
+      notifications.push({
+        message: plan.belowThreshold
+          ? `Attendance is below ${ATTENDANCE_THRESHOLD}% in ${plan.subject.name}.`
+          : `You reached ${ATTENDANCE_THRESHOLD}% attendance in ${plan.subject.name}.`,
+        studentIds: [student.username],
+        audienceRoles: ['student'],
+      })
+    }
+  }
+
+  const previousRequests = new Map(
+    (previousData.correctionRequests ?? []).map((request) => [request.id, request.status]),
+  )
+  for (const request of nextData.correctionRequests ?? []) {
+    if (
+      previousRequests.get(request.id) === 'pending' &&
+      ['approved', 'rejected'].includes(request.status)
+    ) {
+      notifications.push({
+        message: `Your correction request was ${request.status}.`,
+        studentIds: [request.studentId],
+        audienceRoles: ['student'],
+      })
+    }
+  }
+
+  return notifications.map((notification) => ({
+    ...notification,
+    id: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
+    read: false,
+  }))
+}
+
+function isNotificationList(value) {
+  return Array.isArray(value) && value.every((notification) => (
+    notification &&
+    typeof notification.id === 'string' &&
+    typeof notification.message === 'string' &&
+    typeof notification.createdAt === 'string' &&
+    typeof notification.read === 'boolean' &&
+    Array.isArray(notification.audienceRoles) &&
+    notification.audienceRoles.every((role) => ['admin', 'faculty', 'student'].includes(role)) &&
+    Array.isArray(notification.studentIds) &&
+    notification.studentIds.every((studentId) => typeof studentId === 'string')
+  ))
+}
+
 function useStoredAppState() {
   const [initialState] = useState(readApplicationState)
+  const [initialNotifications] = useState(() => {
+    try {
+      const stored = window.localStorage.getItem('attendEaseNotifications')
+      const notifications = stored ? JSON.parse(stored) : []
+      if (!isNotificationList(notifications)) {
+        throw new Error('Stored notifications are invalid. Clear AttendEase notification data and reload.')
+      }
+      return { notifications, error: '' }
+    } catch (error) {
+      console.error('Could not load AttendEase notifications:', error)
+      return {
+        notifications: [],
+        error: error.message || 'AttendEase could not read notification storage.',
+      }
+    }
+  })
   const [data, setData] = useState(initialState.data)
   const [session, setSession] = useState(initialState.session)
   const [theme, setTheme] = useState(initialState.theme ?? 'dark')
-  const [storageError, setStorageError] = useState(initialState.error)
+  const [notifications, setNotifications] = useState(initialNotifications.notifications)
+  const [storageError, setStorageError] = useState(initialState.error || initialNotifications.error)
+  const previousData = useRef(data)
+
+  useEffect(() => {
+    const generated = getAttendanceNotifications(previousData.current, data)
+    previousData.current = data
+    if (generated.length) {
+      setNotifications((current) => [...generated, ...current].slice(0, 100))
+    }
+  }, [data])
 
   useEffect(() => {
     if (storageError) return
@@ -150,6 +277,16 @@ function useStoredAppState() {
       queueMicrotask(() => setStorageError('Your changes could not be saved in this browser.'))
     }
   }, [data, storageError])
+
+  useEffect(() => {
+    if (storageError) return
+    try {
+      window.localStorage.setItem('attendEaseNotifications', JSON.stringify(notifications))
+    } catch (error) {
+      console.error('Could not save AttendEase notifications:', error)
+      queueMicrotask(() => setStorageError('Your notifications could not be saved in this browser.'))
+    }
+  }, [notifications, storageError])
 
   useEffect(() => {
     if (storageError) return
@@ -217,13 +354,64 @@ function useStoredAppState() {
     return () => window.removeEventListener('storage', syncFromOtherTab)
   }, [setData, setSession, setStorageError, setTheme])
 
-  return { data, setData, session, setSession, theme, setTheme, storageError, setStorageError }
+  return {
+    data,
+    setData,
+    session,
+    setSession,
+    theme,
+    setTheme,
+    notifications,
+    setNotifications,
+    storageError,
+    setStorageError,
+  }
 }
 
 function App() {
-  const { data, setData, session, setSession, theme, setTheme, storageError, setStorageError } =
+  const {
+    data,
+    setData,
+    session,
+    setSession,
+    theme,
+    setTheme,
+    notifications,
+    setNotifications,
+    storageError,
+    setStorageError,
+  } =
     useStoredAppState()
   const navigate = useNavigate()
+
+  function login(user) {
+    const nextSession = {
+      username: user.username,
+      name: user.name,
+      role: user.role,
+      institutionCode: user.institutionCode,
+      institutionName: 'ABC Institute of Technology',
+    }
+    try {
+      window.localStorage.setItem('attendEaseSession', JSON.stringify(nextSession))
+      setSession(nextSession)
+      navigate(`/${nextSession.role}/dashboard`, { replace: true })
+    } catch (error) {
+      console.error('Could not save AttendEase session:', error)
+      setStorageError('Your sign-in could not be saved in this browser.')
+    }
+  }
+
+  function logout() {
+    try {
+      window.localStorage.removeItem('attendEaseSession')
+      setSession(null)
+      navigate('/login', { replace: true })
+    } catch (error) {
+      console.error('Could not clear AttendEase session:', error)
+      setStorageError('Your sign-in could not be cleared in this browser.')
+    }
+  }
 
   if (storageError) {
     return (
@@ -240,64 +428,63 @@ function App() {
     )
   }
 
+  const authValue = {
+    user: session,
+    role: session?.role ?? null,
+    isAuthenticated: Boolean(session && isRole(session.role)),
+    login,
+    logout,
+  }
+  const themeValue = { theme, setTheme }
+  const notificationValue = {
+    notifications,
+    markRead: (notificationId) => setNotifications((current) => (
+      current.map((notification) => notification.id === notificationId
+        ? { ...notification, read: true }
+        : notification)
+    )),
+    clear: (visibleIds) => setNotifications((current) => (
+      current.filter((notification) => !visibleIds.includes(notification.id))
+    )),
+  }
+
   return (
-    <Routes>
-      <Route
-        path="/login"
-        element={session && isRole(session.role) ? (
-          <Navigate replace to={`/${session.role}/dashboard`} />
-        ) : (
-          <Login
-            users={data.users}
-            onLogin={(user) => {
-              const nextSession = {
-                username: user.username,
-                name: user.name,
-                role: user.role,
-                institutionCode: user.institutionCode,
-                institutionName: 'ABC Institute of Technology',
-              }
-              try {
-                window.localStorage.setItem('attendEaseSession', JSON.stringify(nextSession))
-                setSession(nextSession)
-                navigate(`/${nextSession.role}/dashboard`, { replace: true })
-              } catch (error) {
-                console.error('Could not save AttendEase session:', error)
-                setStorageError('Your sign-in could not be saved in this browser.')
-              }
-            }}
-          />
-        )}
-      />
-      <Route
-        path="/:role/:page"
-        element={session && isRole(session.role) ? (
-          <RoleDashboard
-            data={data}
-            pageIds={navigation[session.role].map(([id]) => id)}
-            role={session.role}
-            session={session}
-            theme={theme}
-            setTheme={setTheme}
-            setData={setData}
-            onLogout={() => {
-              window.localStorage.removeItem('attendEaseSession')
-              setSession(null)
-              navigate('/login', { replace: true })
-            }}
-          />
-        ) : (
-          <Navigate replace to="/login" />
-        )}
-      />
-      <Route path="/" element={<Navigate replace to={session && isRole(session.role) ? `/${session.role}/dashboard` : '/login'} />} />
-      <Route path="*" element={<Navigate replace to={session && isRole(session.role) ? `/${session.role}/dashboard` : '/login'} />} />
-    </Routes>
+    <AuthContext.Provider value={authValue}>
+      <ThemeContext.Provider value={themeValue}>
+        <NotificationContext.Provider value={notificationValue}>
+          <Routes>
+            <Route
+              path="/login"
+              element={session && isRole(session.role) ? (
+                <Navigate replace to={`/${session.role}/dashboard`} />
+              ) : (
+                <Login users={data.users} />
+              )}
+            />
+            <Route
+              path="/:role/:page"
+              element={session && isRole(session.role) ? (
+                <RoleDashboard
+                  data={data}
+                  pageIds={navigation[session.role].map(([id]) => id)}
+                  setData={setData}
+                />
+              ) : (
+                <Navigate replace to="/login" />
+              )}
+            />
+            <Route path="/" element={<Navigate replace to={session && isRole(session.role) ? `/${session.role}/dashboard` : '/login'} />} />
+            <Route path="*" element={<Navigate replace to={session && isRole(session.role) ? `/${session.role}/dashboard` : '/login'} />} />
+          </Routes>
+        </NotificationContext.Provider>
+      </ThemeContext.Provider>
+    </AuthContext.Provider>
   )
 }
 
-function RoleDashboard({ data, pageIds, role, session, theme, setTheme, setData, onLogout }) {
+function RoleDashboard({ data, pageIds, setData }) {
   const { role: routeRole, page = 'dashboard' } = useParams()
+  const { role, user: session, logout } = useAuth()
   const user = data.users.find((item) => item.username === session.username)
 
   if (routeRole !== role || !pageIds.includes(page)) {
@@ -313,10 +500,7 @@ function RoleDashboard({ data, pageIds, role, session, theme, setTheme, setData,
           <p>Ask an administrator to restore your account, then sign in again.</p>
           <button
             className="button button-secondary"
-            onClick={() => {
-              window.localStorage.removeItem('attendEaseSession')
-              onLogout()
-            }}
+            onClick={logout}
           >
             Return to sign in
           </button>
@@ -325,10 +509,11 @@ function RoleDashboard({ data, pageIds, role, session, theme, setTheme, setData,
     )
   }
 
-  return <Dashboard data={data} setData={setData} user={user} page={page} theme={theme} setTheme={setTheme} onLogout={onLogout} />
+  return <Dashboard data={data} setData={setData} user={user} page={page} />
 }
 
-function Login({ users, onLogin }) {
+function Login({ users }) {
+  const { login } = useAuth()
   const [institutionCode, setInstitutionCode] = useState('ABC001')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -350,7 +535,7 @@ function Login({ users, onLogin }) {
       return
     }
 
-    onLogin(user)
+    login(user)
   }
 
   return (
@@ -440,7 +625,59 @@ function Login({ users, onLogin }) {
   )
 }
 
-function Dashboard({ data, setData, user, page, theme, setTheme, onLogout }) {
+function NotificationBell({ user }) {
+  const { notifications, markRead, clear } = useNotifications()
+  const [isOpen, setIsOpen] = useState(false)
+  const visibleNotifications = notifications.filter((notification) => (
+    notification.audienceRoles.includes(user.role) &&
+    (user.role !== 'student' || !notification.studentIds.length || notification.studentIds.includes(user.username))
+  ))
+  const unreadCount = visibleNotifications.filter((notification) => !notification.read).length
+
+  return (
+    <div className="notification-bell">
+      <button
+        aria-expanded={isOpen}
+        aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
+        className="notification-bell-button"
+        onClick={() => setIsOpen((open) => !open)}
+        type="button"
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+          <path d="M10 21h4" />
+        </svg>
+        {unreadCount > 0 && <span className="notification-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}
+      </button>
+      {isOpen && (
+        <section aria-label="Notifications" className="notification-popover">
+          <div className="notification-popover-heading">
+            <strong>Notifications</strong>
+            <button className="quiet-button" disabled={!visibleNotifications.length} onClick={() => clear(visibleNotifications.map((item) => item.id))} type="button">Clear all</button>
+          </div>
+          <div className="notification-list" aria-live="polite">
+            {visibleNotifications.map((notification) => (
+              <button
+                className={`notification-item ${notification.read ? '' : 'notification-unread'}`}
+                key={notification.id}
+                onClick={() => markRead(notification.id)}
+                type="button"
+              >
+                <span>{notification.message}</span>
+                <time dateTime={notification.createdAt}>{new Date(notification.createdAt).toLocaleString()}</time>
+              </button>
+            ))}
+            {!visibleNotifications.length && <p className="notification-empty">You’re all caught up.</p>}
+          </div>
+        </section>
+      )}
+    </div>
+  )
+}
+
+function Dashboard({ data, setData, user, page }) {
+  const { logout } = useAuth()
+  const { theme, setTheme } = useTheme()
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const selectedPage = navigation[user.role].some(([id]) => id === page) ? page : 'dashboard'
   const selectedPageTitle = navigation[user.role].find(([id]) => id === selectedPage)?.[1] ?? 'Overview'
@@ -477,7 +714,7 @@ function Dashboard({ data, setData, user, page, theme, setTheme, onLogout }) {
             <span className="help-icon">?</span>
             <div><strong>Need a hand?</strong><small>Contact your administrator</small></div>
           </div>
-          <button className="logout-button" onClick={onLogout}>
+          <button className="logout-button" onClick={logout}>
             <span aria-hidden="true">↪</span> Sign out
           </button>
         </div>
@@ -513,6 +750,7 @@ function Dashboard({ data, setData, user, page, theme, setTheme, onLogout }) {
           </button>
           <div className="topbar-user">
             <div className="topbar-user-copy"><strong>{user.name}</strong><span>{capitalize(user.role)}</span></div>
+            <NotificationBell user={user} />
             <Avatar name={user.name} />
           </div>
         </header>
@@ -593,6 +831,7 @@ function AdminPage({ data, setData, page, user }) {
         safeMessage="All students with recorded sessions are at or above the attendance requirement."
         title="Students requiring attention"
       />
+      <ClassPerformanceTable data={data} />
       <div className="content-grid admin-insights">
         <section className="panel">
           <div className="panel-heading"><div><span className="eyebrow">INSTITUTION-WIDE</span><h2>Attendance overview</h2></div><span className="count-pill">{attendanceSummary.percentage}% overall</span></div>
@@ -646,6 +885,83 @@ function AdminPage({ data, setData, page, user }) {
         </section>
       </div>
     </>
+  )
+}
+
+function ClassPerformanceTable({ data }) {
+  const [classFilter, setClassFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [sortBy, setSortBy] = useState('attendance-high')
+  const students = data.users
+    .filter((user) => user.role === 'student')
+    .map((student) => {
+      const attendance = getAttendanceSummary(getEligibleStudentRecords(data, student))
+      const status = !attendance.total
+        ? 'No data'
+        : attendance.percentage >= 90
+          ? 'Excellent'
+          : attendance.percentage >= ATTENDANCE_THRESHOLD
+            ? 'Good'
+            : attendance.percentage >= 60
+              ? 'Warning'
+              : 'Critical'
+      return { student, ...attendance, status }
+    })
+    .filter(({ student, status }) => (
+      (classFilter === 'all' || student.classId === classFilter) &&
+      (statusFilter === 'all' || status === statusFilter)
+    ))
+    .sort((first, second) => {
+      if (sortBy === 'name') return first.student.name.localeCompare(second.student.name)
+      const difference = first.percentage - second.percentage
+      return sortBy === 'attendance-low' ? difference : -difference
+    })
+
+  return (
+    <section className="panel class-performance-panel">
+      <div className="panel-heading">
+        <div><span className="eyebrow">STUDENT ANALYTICS</span><h2>Class performance</h2></div>
+        <span className="count-pill">{students.length} students</span>
+      </div>
+      <div className="toolbar analytics-table-filters">
+        <label>Class
+          <select aria-label="Filter performance by class" className="filter-select" onChange={(event) => setClassFilter(event.target.value)} value={classFilter}>
+            <option value="all">All classes</option>
+            {data.classes.map((item) => <option key={item.id} value={item.id}>{item.name} · Section {item.section}</option>)}
+          </select>
+        </label>
+        <label>Status
+          <select aria-label="Filter performance by status" className="filter-select" onChange={(event) => setStatusFilter(event.target.value)} value={statusFilter}>
+            <option value="all">All statuses</option>
+            {['Excellent', 'Good', 'Warning', 'Critical', 'No data'].map((status) => <option key={status} value={status}>{status}</option>)}
+          </select>
+        </label>
+        <label>Sort by
+          <select aria-label="Sort class performance" className="filter-select" onChange={(event) => setSortBy(event.target.value)} value={sortBy}>
+            <option value="attendance-high">Highest attendance</option>
+            <option value="attendance-low">Lowest attendance</option>
+            <option value="name">Student name</option>
+          </select>
+        </label>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Student</th><th>Class</th><th>Attendance</th><th>Present</th><th>Status</th></tr></thead>
+          <tbody>
+            {students.map(({ student, percentage, present, total, status }) => (
+              <tr key={student.username}>
+                <td>{student.name}</td>
+                <td>{data.classes.find((item) => item.id === student.classId)?.name ?? '—'}</td>
+                <td>{total ? `${percentage}%` : '—'}</td>
+                <td>{total ? `${present} / ${total}` : '—'}</td>
+                <td><span className={`performance-status performance-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td>
+              </tr>
+            ))}
+            {!students.length && <tr><td className="empty-cell" colSpan="5">No students match these filters.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
   )
 }
 
@@ -712,14 +1028,24 @@ function AttendanceStatusBadge({ shortage }) {
 
 function PeoplePage({ data, setData, currentUser }) {
   const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState('all')
   const [formOpen, setFormOpen] = useState(false)
   const [formError, setFormError] = useState('')
   const [draft, setDraft] = useState({ name: '', username: '', password: '', role: 'student', classId: '' })
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedQuery(query.trim().toLowerCase()), 300)
+    return () => window.clearTimeout(timeout)
+  }, [query])
+
   const filtered = data.users.filter((person) => {
     const matchesRole = roleFilter === 'all' || person.role === roleFilter
-    const searchText = `${person.name} ${person.username} ${person.role}`.toLowerCase()
-    return matchesRole && searchText.includes(query.toLowerCase())
+    const profile = person.role === 'student'
+      ? createStudentProfile(person, data.users, data.classes)
+      : null
+    const searchText = `${person.name} ${person.username} ${person.role} ${profile?.email ?? ''} ${profile?.department ?? ''}`.toLowerCase()
+    return matchesRole && searchText.includes(debouncedQuery)
   })
 
   function addPerson(event) {
@@ -738,7 +1064,14 @@ function PeoplePage({ data, setData, currentUser }) {
       name: draft.name.trim(),
       role: draft.role,
       institutionCode: currentUser.institutionCode,
-      ...(draft.role === 'student' ? { classId: draft.classId } : {}),
+      ...(draft.role === 'student' ? {
+        classId: draft.classId,
+        rollNo: `CSE-${String(300 + data.users.filter((item) => item.role === 'student').length + 1).padStart(3, '0')}`,
+        email: `${draft.username.trim().toLowerCase()}@example.edu`,
+        department: data.classes.find((item) => item.id === draft.classId)?.name ?? 'Unassigned',
+        semester: '3',
+        image: studentProfileImages[data.users.filter((item) => item.role === 'student').length % studentProfileImages.length],
+      } : {}),
     }
     setData((current) => ({ ...current, users: [...current.users, person] }))
     setDraft({ name: '', username: '', password: '', role: 'student', classId: '' })
@@ -776,13 +1109,18 @@ function PeoplePage({ data, setData, currentUser }) {
       )}
       <section className="panel">
         <div className="toolbar">
-          <label className="search-field"><span aria-hidden="true">⌕</span><input aria-label="Search people" onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or user ID" value={query} /></label>
+          <label className="search-field"><span aria-hidden="true">⌕</span><input aria-label="Search people" onChange={(event) => setQuery(event.target.value)} placeholder="Search name, ID, email, or department" value={query} /></label>
           <select aria-label="Filter by role" className="filter-select" onChange={(event) => setRoleFilter(event.target.value)} value={roleFilter}>
             <option value="all">All roles</option><option value="student">Students</option><option value="faculty">Faculty</option><option value="admin">Admins</option>
           </select>
         </div>
         <div className="table-wrap"><table><thead><tr><th>Name</th><th>User ID</th><th>Role</th><th>Class</th><th /></tr></thead><tbody>
-          {filtered.map((person) => <tr key={person.username}><td><div className="person-cell"><Avatar name={person.name} /><strong>{person.name}</strong></div></td><td>{person.username}</td><td><RoleBadge role={person.role} /></td><td>{data.classes.find((item) => item.id === person.classId)?.name ?? '—'}</td><td className="actions-cell">{person.username !== currentUser.username && <button className="quiet-button danger-text" onClick={() => removePerson(person.username)}>Remove</button>}</td></tr>)}
+          {filtered.map((person) => {
+            const profile = person.role === 'student'
+              ? createStudentProfile(person, data.users, data.classes)
+              : null
+            return <tr key={person.username}><td><div className="person-cell">{profile ? <img alt="" className="person-profile-image" src={profile.image} /> : <Avatar name={person.name} />}<span className="person-cell-details"><strong>{person.name}</strong>{profile && <small>{profile.email} · {profile.department}</small>}</span></div></td><td>{person.username}</td><td><RoleBadge role={person.role} /></td><td>{data.classes.find((item) => item.id === person.classId)?.name ?? '—'}</td><td className="actions-cell">{person.username !== currentUser.username && <button className="quiet-button danger-text" onClick={() => removePerson(person.username)}>Remove</button>}</td></tr>
+          })}
           {!filtered.length && <tr><td className="empty-cell" colSpan="5">No people match your search.</td></tr>}
         </tbody></table></div>
       </section>
@@ -1247,7 +1585,9 @@ function StudentPage({ data, page, setData, user }) {
       </>
     )
   }
-  if (page === 'profile') return <ProfilePage data={data} user={user} />
+  if (page === 'profile') {
+    return <StudentProfilePage data={data} setData={setData} user={user} records={records} subjects={subjects} />
+  }
 
   const attendanceStatus = percentage >= ATTENDANCE_THRESHOLD ? 'On track' : 'Needs attention'
   return (
@@ -1282,6 +1622,86 @@ function StudentPage({ data, page, setData, user }) {
         </section>
       </div>
       <AttendanceAnalytics records={records} subjects={subjects} />
+    </>
+  )
+}
+
+function StudentProfilePage({ data, setData, user, records, subjects }) {
+  const profile = createStudentProfile(user, data.users, data.classes)
+  const [draft, setDraft] = useState(() => profile)
+  const [isEditing, setIsEditing] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const plans = getStudentSubjectPlans(data, user, subjects)
+  const attendance = getAttendanceSummary(records)
+
+  function saveProfile(event) {
+    event.preventDefault()
+    setError('')
+    setMessage('')
+    const updatedProfile = { ...profile, ...draft }
+    if (!isStudentProfile(updatedProfile)) {
+      setError('Enter a valid roll number, email, department, and semester from 1 to 12.')
+      return
+    }
+    setData((current) => updateStudentProfile(current, user.username, updatedProfile))
+    setDraft(updatedProfile)
+    setIsEditing(false)
+    setMessage('Your profile was saved in this browser.')
+  }
+
+  function cancelEdit() {
+    setDraft(profile)
+    setIsEditing(false)
+    setError('')
+  }
+
+  return (
+    <>
+      <PageHeading eyebrow="STUDENT ACCOUNT" title="My profile" description="Review your student information and attendance summary." />
+      <section className="panel student-profile-card">
+        <div className="student-profile-heading">
+          <img alt={`${user.name}'s profile`} className="student-profile-image" src={profile.image} />
+          <div><h2>{user.name}</h2><p>{profile.email}</p><RoleBadge role={user.role} /></div>
+          {!isEditing && <button className="button button-secondary" onClick={() => { setError(''); setMessage(''); setIsEditing(true) }} type="button">Edit profile</button>}
+        </div>
+        {isEditing ? (
+          <form className="student-profile-form" onSubmit={saveProfile}>
+            <label>Roll number<input maxLength="30" onChange={(event) => setDraft({ ...draft, rollNo: event.target.value })} required value={draft.rollNo} /></label>
+            <label>Email<input autoComplete="email" onChange={(event) => setDraft({ ...draft, email: event.target.value })} required type="email" value={draft.email} /></label>
+            <label>Department<input maxLength="100" onChange={(event) => setDraft({ ...draft, department: event.target.value })} required value={draft.department} /></label>
+            <label>Semester<input max="12" min="1" onChange={(event) => setDraft({ ...draft, semester: event.target.value })} required type="number" value={draft.semester} /></label>
+            {error && <p className="form-error form-span" role="alert">{error}</p>}
+            <div className="form-span student-profile-actions">
+              <button className="button button-secondary" onClick={cancelEdit} type="button">Cancel</button>
+              <button className="button button-primary" type="submit">Save profile</button>
+            </div>
+          </form>
+        ) : (
+          <div className="profile-details student-profile-details">
+            <Detail label="Roll number" value={profile.rollNo} />
+            <Detail label="Email" value={profile.email} />
+            <Detail label="Department" value={profile.department} />
+            <Detail label="Semester" value={profile.semester} />
+            <Detail label="Class" value={data.classes.find((item) => item.id === user.classId)?.name ?? '—'} />
+            <Detail label="Assigned subjects" value={String(subjects.length)} />
+            <Detail label="Attendance summary" value={`${attendance.percentage}% · ${attendance.present}/${attendance.total} present`} />
+          </div>
+        )}
+        {message && <p className="form-success student-profile-message" role="status">{message}</p>}
+        <div className="student-profile-subjects">
+          <h3>Assigned subjects</h3>
+          <div className="subject-cards">
+            {plans.map(({ subject, ...plan }, index) => (
+              <article className="student-profile-subject" key={subject.id}>
+                <img alt="" src={studentProfileImages[index % studentProfileImages.length]} />
+                <div><strong>{subject.name}</strong><span>{subject.code} · {plan.percentage}% attendance</span></div>
+              </article>
+            ))}
+            {!plans.length && <p className="muted">No subjects are assigned to your class yet.</p>}
+          </div>
+        </div>
+      </section>
     </>
   )
 }
