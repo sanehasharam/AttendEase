@@ -4,6 +4,12 @@ export const studentProfileImages = [
   '/avatars/student-green.svg',
 ]
 
+export function getStudentProfileImageUrl(image) {
+  if (!studentProfileImages.includes(image)) return image
+  const baseUrl = import.meta.env?.BASE_URL ?? '/'
+  return `${baseUrl}${image.slice(1)}`
+}
+
 export const initialData = {
   users: [
     { username: 'admin', password: 'admin123', name: 'Administrator', role: 'admin', institutionCode: 'ABC001' },

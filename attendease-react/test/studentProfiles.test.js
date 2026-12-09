@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   createStudentProfile,
+  getStudentProfileImageUrl,
   initialData,
   isApplicationData,
   isStudentProfile,
@@ -23,6 +24,13 @@ test('creates student profile defaults from stored account data and image arrays
     studentProfileImages[1],
     studentProfileImages[2],
   ])
+})
+
+test('resolves built-in profile images against the app base path without changing uploads', () => {
+  const uploadedImage = 'data:image/png;base64,aGVsbG8='
+
+  assert.equal(getStudentProfileImageUrl(studentProfileImages[0]), '/avatars/student-blue.svg')
+  assert.equal(getStudentProfileImageUrl(uploadedImage), uploadedImage)
 })
 
 test('updates profile fields in application data without changing attendance', () => {

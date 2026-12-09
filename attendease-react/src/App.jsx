@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import {
   createStudentProfile,
+  getStudentProfileImageUrl,
   initialData,
   isApplicationData,
   isRole,
@@ -1257,7 +1258,7 @@ function PeoplePage({ data, setData, currentUser }) {
             const profile = person.role === 'student'
               ? createStudentProfile(person, data.users, data.classes)
               : null
-            return <tr key={person.username}><td><div className="person-cell">{profile ? <img alt="" className="person-profile-image" src={profile.image} /> : <Avatar name={person.name} />}<span className="person-cell-details"><strong>{person.name}</strong>{profile && <small>{profile.email} · {profile.department}</small>}</span></div></td><td>{person.username}</td><td><RoleBadge role={person.role} /></td><td>{data.classes.find((item) => item.id === person.classId)?.name ?? '—'}</td><td className="actions-cell">{person.username !== currentUser.username && <button className="quiet-button danger-text" onClick={() => removePerson(person.username)}>Remove</button>}</td></tr>
+            return <tr key={person.username}><td><div className="person-cell">{profile ? <img alt="" className="person-profile-image" src={getStudentProfileImageUrl(profile.image)} /> : <Avatar name={person.name} />}<span className="person-cell-details"><strong>{person.name}</strong>{profile && <small>{profile.email} · {profile.department}</small>}</span></div></td><td>{person.username}</td><td><RoleBadge role={person.role} /></td><td>{data.classes.find((item) => item.id === person.classId)?.name ?? '—'}</td><td className="actions-cell">{person.username !== currentUser.username && <button className="quiet-button danger-text" onClick={() => removePerson(person.username)}>Remove</button>}</td></tr>
           })}
           {!filtered.length && <tr><td className="empty-cell" colSpan="5">No people match your search.</td></tr>}
         </tbody></table></div>
@@ -1834,7 +1835,7 @@ function StudentProfilePage({ data, setData, user, records, subjects }) {
       <PageHeading eyebrow="STUDENT ACCOUNT" title="My profile" description="Review your student information and attendance summary." />
       <section className="panel student-profile-card">
         <div className="student-profile-heading">
-          <img alt={`${user.name}'s profile`} className="student-profile-image" src={isEditing ? draft.image : profile.image} />
+          <img alt={`${user.name}'s profile`} className="student-profile-image" src={getStudentProfileImageUrl(isEditing ? draft.image : profile.image)} />
           <div><h2>{user.name}</h2><p>{profile.email}</p><RoleBadge role={user.role} /></div>
           <div className="student-profile-header-actions">
             {profile.imageUploaded ? (
@@ -1887,7 +1888,7 @@ function StudentProfilePage({ data, setData, user, records, subjects }) {
           <div className="subject-cards">
             {plans.map(({ subject, ...plan }, index) => (
               <article className="student-profile-subject" key={subject.id}>
-                <img alt="" src={studentProfileImages[index % studentProfileImages.length]} />
+                <img alt="" src={getStudentProfileImageUrl(studentProfileImages[index % studentProfileImages.length])} />
                 <div><strong>{subject.name}</strong><span>{subject.code} · {plan.percentage}% attendance</span></div>
               </article>
             ))}
