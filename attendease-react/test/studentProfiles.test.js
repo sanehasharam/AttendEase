@@ -5,6 +5,7 @@ import {
   initialData,
   isApplicationData,
   isStudentProfile,
+  isStudentProfileImage,
   studentProfileImages,
   updateStudentProfile,
 } from '../src/data.js'
@@ -48,6 +49,35 @@ test('rejects invalid profiles and non-student accounts', () => {
   assert.equal(isStudentProfile({ ...profile, semester: '13' }), false)
   assert.throws(() => updateStudentProfile(initialData, 'admin', profile), /student account could not be found/i)
   assert.throws(() => updateStudentProfile(initialData, student.username, { ...profile, email: 'invalid' }), /valid roll number/i)
+})
+
+test('allows one supported profile image upload and prevents changing it afterward', () => {
+  const original = structuredClone(initialData)
+  const student = original.users[1]
+  const profile = createStudentProfile(student, original.users, original.classes)
+  const uploadedImage = 'data:image/png;base64,aGVsbG8='
+  const uploadedData = updateStudentProfile(original, student.username, {
+    ...profile,
+    image: uploadedImage,
+  })
+
+  assert.equal(isStudentProfileImage(uploadedImage), true)
+  assert.equal(uploadedData.users[1].image, uploadedImage)
+  assert.equal(uploadedData.users[1].imageUploaded, true)
+  assert.throws(
+    () => updateStudentProfile(uploadedData, student.username, {
+      ...createStudentProfile(uploadedData.users[1], uploadedData.users, uploadedData.classes),
+      image: studentProfileImages[1],
+    }),
+    /can only be uploaded once/i,
+  )
+})
+
+test('accepts only limited-size PNG, JPEG, and WebP data images', () => {
+  assert.equal(isStudentProfileImage('data:image/jpeg;base64,aGVsbG8='), true)
+  assert.equal(isStudentProfileImage('data:image/webp;base64,aGVsbG8='), true)
+  assert.equal(isStudentProfileImage('data:image/svg+xml;base64,PHN2Zz4='), false)
+  assert.equal(isStudentProfileImage(`data:image/png;base64,${'a'.repeat(1_400_000)}`), false)
 })
 
 test('continues to accept older local data without profile fields', () => {

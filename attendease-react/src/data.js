@@ -7,12 +7,12 @@ export const studentProfileImages = [
 export const initialData = {
   users: [
     { username: 'admin', password: 'admin123', name: 'Administrator', role: 'admin', institutionCode: 'ABC001' },
-    { username: 'Sanehasharma', password: 'Saneha@123', name: 'Saneha Sharma', role: 'student', institutionCode: 'ABC001', classId: 'cse3a', rollNo: 'CSE-301', email: 'saneha.sharma@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[0] },
-    { username: 'Kashish29', password: 'Kash@yt', name: 'Kashish', role: 'student', institutionCode: 'ABC001', classId: 'cse3a', rollNo: 'CSE-302', email: 'kashish@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[1] },
-    { username: 'Jugraj59', password: 'Jugraj@33', name: 'Jugraj', role: 'student', institutionCode: 'ABC001', classId: 'cse3a', rollNo: 'CSE-303', email: 'jugraj@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[2] },
-    { username: 'student04', password: 'Student@111', name: 'Student Four', role: 'student', institutionCode: 'ABC001', classId: 'cse3b', rollNo: 'CSE-304', email: 'student04@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[0] },
-    { username: 'student05', password: 'Student@222', name: 'Student Five', role: 'student', institutionCode: 'ABC001', classId: 'cse3b', rollNo: 'CSE-305', email: 'student05@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[1] },
-    { username: 'student06', password: 'Student@333', name: 'Student Six', role: 'student', institutionCode: 'ABC001', classId: 'cse3b', rollNo: 'CSE-306', email: 'student06@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[2] },
+    { username: 'Sanehasharma', password: 'Saneha@123', name: 'Saneha Sharma', role: 'student', institutionCode: 'ABC001', classId: 'cse3a', rollNo: 'CSE-301', email: 'saneha.sharma@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[0], imageUploaded: false },
+    { username: 'Kashish29', password: 'Kash@yt', name: 'Kashish', role: 'student', institutionCode: 'ABC001', classId: 'cse3a', rollNo: 'CSE-302', email: 'kashish@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[1], imageUploaded: false },
+    { username: 'Jugraj59', password: 'Jugraj@33', name: 'Jugraj', role: 'student', institutionCode: 'ABC001', classId: 'cse3a', rollNo: 'CSE-303', email: 'jugraj@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[2], imageUploaded: false },
+    { username: 'student04', password: 'Student@111', name: 'Student Four', role: 'student', institutionCode: 'ABC001', classId: 'cse3b', rollNo: 'CSE-304', email: 'student04@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[0], imageUploaded: false },
+    { username: 'student05', password: 'Student@222', name: 'Student Five', role: 'student', institutionCode: 'ABC001', classId: 'cse3b', rollNo: 'CSE-305', email: 'student05@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[1], imageUploaded: false },
+    { username: 'student06', password: 'Student@333', name: 'Student Six', role: 'student', institutionCode: 'ABC001', classId: 'cse3b', rollNo: 'CSE-306', email: 'student06@example.edu', department: 'Computer Science & Engineering (AI/ML)', semester: '3', image: studentProfileImages[2], imageUploaded: false },
     { username: 'faculty01', password: 'Faculty@123', name: 'Faculty One', role: 'faculty', institutionCode: 'ABC001' },
     { username: 'faculty02', password: 'Faculty@456', name: 'Faculty Two', role: 'faculty', institutionCode: 'ABC001' },
     { username: 'faculty03', password: 'Faculty@789', name: 'Faculty Three', role: 'faculty', institutionCode: 'ABC001' },
@@ -64,7 +64,19 @@ export function createStudentProfile(user, users, classes) {
     department: user.department ?? classItem?.name ?? 'Unassigned',
     semester: user.semester ?? '3',
     image: user.image ?? studentProfileImages[index % studentProfileImages.length],
+    imageUploaded: user.imageUploaded === true,
   }
+}
+
+export function isStudentProfileImage(image) {
+  if (studentProfileImages.includes(image)) return true
+  if (typeof image !== 'string') return false
+  const match = image.match(/^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/)
+  if (!match) return false
+  const base64 = match[1]
+  if (base64.length % 4 !== 0) return false
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
+  return (base64.length * 3) / 4 - padding <= 1024 * 1024
 }
 
 export function isStudentProfile(profile) {
@@ -80,7 +92,8 @@ export function isStudentProfile(profile) {
     /^\d{1,2}$/.test(profile.semester) &&
     Number(profile.semester) >= 1 &&
     Number(profile.semester) <= 12 &&
-    studentProfileImages.includes(profile.image)
+    isStudentProfileImage(profile.image) &&
+    (profile.imageUploaded === undefined || typeof profile.imageUploaded === 'boolean')
   )
 }
 
@@ -88,8 +101,16 @@ export function updateStudentProfile(data, username, profile) {
   if (!isStudentProfile(profile)) {
     throw new Error('Provide a valid roll number, email, department, semester, and profile image.')
   }
-  if (!data.users.some((user) => user.username === username && user.role === 'student')) {
+  const existingUser = data.users.find((user) => user.username === username && user.role === 'student')
+  if (!existingUser) {
     throw new Error('The student account could not be found.')
+  }
+  if (existingUser.imageUploaded && profile.image !== existingUser.image) {
+    throw new Error('The profile image can only be uploaded once.')
+  }
+  profile = {
+    ...profile,
+    imageUploaded: existingUser.imageUploaded === true || !studentProfileImages.includes(profile.image),
   }
   return {
     ...data,
@@ -111,7 +132,11 @@ export function isApplicationData(data) {
         isRole(user.role) &&
         ['rollNo', 'email', 'department', 'semester', 'image'].every(
           (field) => user[field] === undefined || typeof user[field] === 'string',
-        ),
+        ) &&
+        (user.image === undefined || isStudentProfileImage(user.image)) &&
+        (user.imageUploaded === undefined || typeof user.imageUploaded === 'boolean') &&
+        (user.imageUploaded !== true ||
+          (typeof user.image === 'string' && !studentProfileImages.includes(user.image))),
       ) &&
       Array.isArray(data.classes) &&
       data.classes.every((item) => hasFields(item, ['id', 'name', 'section'])) &&

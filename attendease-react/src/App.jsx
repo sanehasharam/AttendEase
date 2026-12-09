@@ -6,6 +6,7 @@ import {
   isApplicationData,
   isRole,
   isStudentProfile,
+  isStudentProfileImage,
   readApplicationState,
   studentProfileImages,
   updateStudentProfile,
@@ -13,6 +14,11 @@ import {
 import { AuthContext, useAuth } from './AuthContext.jsx'
 import { NotificationContext, useNotifications } from './NotificationContext.jsx'
 import { ThemeContext, useTheme } from './ThemeContext.jsx'
+import {
+  getAttendanceAlertCategory,
+  getAttendanceAlertTransitions,
+  isBrowserNotificationStateMap,
+} from './browserNotifications.js'
 import './App.css'
 
 const TODAY = formatLocalDate(new Date())
@@ -231,6 +237,29 @@ function isNotificationList(value) {
   ))
 }
 
+function getStudentBrowserAlertStates(data, student) {
+  const states = {}
+  for (const plan of getStudentSubjectPlans(
+    data,
+    student,
+    data.subjects.filter((subject) => subject.classId === student.classId),
+  )) {
+    states[plan.subject.id] = {
+      category: plan.total
+        ? getAttendanceAlertCategory((plan.present / plan.total) * 100)
+        : 'none',
+      percentage: plan.percentage,
+      subjectName: plan.subject.name,
+    }
+  }
+  return states
+}
+
+function getBrowserNotificationPermission() {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported'
+  return window.Notification.permission
+}
+
 function useStoredAppState() {
   const [initialState] = useState(readApplicationState)
   const [initialNotifications] = useState(() => {
@@ -254,6 +283,8 @@ function useStoredAppState() {
   const [theme, setTheme] = useState(initialState.theme ?? 'dark')
   const [notifications, setNotifications] = useState(initialNotifications.notifications)
   const [storageError, setStorageError] = useState(initialState.error || initialNotifications.error)
+  const [browserNotificationPermission, setBrowserNotificationPermission] = useState(getBrowserNotificationPermission)
+  const [browserNotificationError, setBrowserNotificationError] = useState('')
   const previousData = useRef(data)
 
   useEffect(() => {
@@ -263,6 +294,54 @@ function useStoredAppState() {
       setNotifications((current) => [...generated, ...current].slice(0, 100))
     }
   }, [data])
+
+  useEffect(() => {
+    if (session?.role !== 'student') return
+    const student = data.users.find((user) => user.username === session.username && user.role === 'student')
+    if (!student) return
+
+    try {
+      const storageKey = 'attendEaseBrowserNotificationStates'
+      const stored = window.localStorage.getItem(storageKey)
+      const allStates = stored ? JSON.parse(stored) : {}
+      if (!isBrowserNotificationStateMap(allStates)) {
+        throw new Error('Stored browser notification history is invalid. Clear AttendEase notification history and reload.')
+      }
+
+      const currentStates = getStudentBrowserAlertStates(data, student)
+      if (browserNotificationPermission !== 'granted') return
+
+      const previousStates = allStates[student.username] ?? {}
+      const alerts = getAttendanceAlertTransitions(previousStates, currentStates)
+      allStates[student.username] = currentStates
+      window.localStorage.setItem(storageKey, JSON.stringify(allStates))
+
+      for (const alert of alerts) {
+        const isLow = alert.category === 'below'
+        const title = isLow
+          ? 'AttendEase – Low Attendance Alert'
+          : 'AttendEase – Attendance Warning'
+        const body = isLow
+          ? `Your attendance in ${alert.subjectName} is ${alert.percentage}%. It is below the required 75%. Please attend upcoming classes.`
+          : `Your attendance in ${alert.subjectName} is ${alert.percentage}%. You are approaching the 75% requirement. Attend upcoming classes to stay eligible.`
+        try {
+          new window.Notification(title, {
+            body,
+            tag: `attendease-${student.username}-${alert.subjectId}-${alert.category}`,
+          })
+        } catch (error) {
+          console.error('Could not send AttendEase browser notification:', error)
+          queueMicrotask(() => setBrowserNotificationError('The browser could not display an attendance alert.'))
+          break
+        }
+      }
+    } catch (error) {
+      console.error('Could not check AttendEase browser notification history:', error)
+      queueMicrotask(() => setBrowserNotificationError(
+        error.message || 'Browser notification history could not be saved.',
+      ))
+    }
+  }, [data, session, browserNotificationPermission])
 
   useEffect(() => {
     if (storageError) return
@@ -302,6 +381,21 @@ function useStoredAppState() {
       queueMicrotask(() => setStorageError('Your theme preference could not be saved in this browser.'))
     }
   }, [theme, storageError])
+
+  async function requestBrowserNotificationPermission() {
+    if (getBrowserNotificationPermission() === 'unsupported') {
+      setBrowserNotificationPermission('unsupported')
+      return
+    }
+    try {
+      const permission = await window.Notification.requestPermission()
+      setBrowserNotificationPermission(permission)
+      setBrowserNotificationError('')
+    } catch (error) {
+      console.error('Could not request AttendEase browser notification permission:', error)
+      setBrowserNotificationError('The browser could not request notification permission.')
+    }
+  }
 
   useEffect(() => {
     function syncFromOtherTab(event) {
@@ -363,6 +457,9 @@ function useStoredAppState() {
     setTheme,
     notifications,
     setNotifications,
+    browserNotificationPermission,
+    browserNotificationError,
+    requestBrowserNotificationPermission,
     storageError,
     setStorageError,
   }
@@ -378,6 +475,9 @@ function App() {
     setTheme,
     notifications,
     setNotifications,
+    browserNotificationPermission,
+    browserNotificationError,
+    requestBrowserNotificationPermission,
     storageError,
     setStorageError,
   } =
@@ -438,6 +538,9 @@ function App() {
   const themeValue = { theme, setTheme }
   const notificationValue = {
     notifications,
+    browserPermission: browserNotificationPermission,
+    browserError: browserNotificationError,
+    requestBrowserPermission: requestBrowserNotificationPermission,
     markRead: (notificationId) => setNotifications((current) => (
       current.map((notification) => notification.id === notificationId
         ? { ...notification, read: true }
@@ -626,8 +729,16 @@ function Login({ users }) {
 }
 
 function NotificationBell({ user }) {
-  const { notifications, markRead, clear } = useNotifications()
+  const {
+    notifications,
+    markRead,
+    clear,
+    browserPermission,
+    browserError,
+    requestBrowserPermission,
+  } = useNotifications()
   const [isOpen, setIsOpen] = useState(false)
+  const [isRequestingPermission, setIsRequestingPermission] = useState(false)
   const visibleNotifications = notifications.filter((notification) => (
     notification.audienceRoles.includes(user.role) &&
     (user.role !== 'student' || !notification.studentIds.length || notification.studentIds.includes(user.username))
@@ -655,6 +766,32 @@ function NotificationBell({ user }) {
             <strong>Notifications</strong>
             <button className="quiet-button" disabled={!visibleNotifications.length} onClick={() => clear(visibleNotifications.map((item) => item.id))} type="button">Clear all</button>
           </div>
+          {user.role === 'student' && (
+            <div className="browser-notification-settings">
+              <strong>Attendance alerts</strong>
+              {browserPermission === 'default' && (
+                <>
+                  <p>Allow browser alerts for low attendance and when you are close to the 75% requirement.</p>
+                  <button
+                    className="button button-secondary"
+                    disabled={isRequestingPermission}
+                    onClick={async () => {
+                      setIsRequestingPermission(true)
+                      await requestBrowserPermission()
+                      setIsRequestingPermission(false)
+                    }}
+                    type="button"
+                  >
+                    {isRequestingPermission ? 'Waiting for permission...' : 'Enable browser alerts'}
+                  </button>
+                </>
+              )}
+              {browserPermission === 'granted' && <p className="browser-notification-enabled">Browser alerts are enabled. Warnings are sent at 75–79%; low-attendance alerts are sent below 75%.</p>}
+              {browserPermission === 'denied' && <p>Notifications are blocked for this site. Allow them in your browser’s site settings to receive attendance alerts.</p>}
+              {browserPermission === 'unsupported' && <p>This browser does not support desktop notifications.</p>}
+              {browserError && <p className="form-error" role="alert">{browserError}</p>}
+            </div>
+          )}
           <div className="notification-list" aria-live="polite">
             {visibleNotifications.map((notification) => (
               <button
@@ -1071,6 +1208,7 @@ function PeoplePage({ data, setData, currentUser }) {
         department: data.classes.find((item) => item.id === draft.classId)?.name ?? 'Unassigned',
         semester: '3',
         image: studentProfileImages[data.users.filter((item) => item.role === 'student').length % studentProfileImages.length],
+        imageUploaded: false,
       } : {}),
     }
     setData((current) => ({ ...current, users: [...current.users, person] }))
@@ -1630,6 +1768,7 @@ function StudentProfilePage({ data, setData, user, records, subjects }) {
   const profile = createStudentProfile(user, data.users, data.classes)
   const [draft, setDraft] = useState(() => profile)
   const [isEditing, setIsEditing] = useState(false)
+  const [imageSelectedForUpload, setImageSelectedForUpload] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const plans = getStudentSubjectPlans(data, user, subjects)
@@ -1644,15 +1783,48 @@ function StudentProfilePage({ data, setData, user, records, subjects }) {
       setError('Enter a valid roll number, email, department, and semester from 1 to 12.')
       return
     }
-    setData((current) => updateStudentProfile(current, user.username, updatedProfile))
-    setDraft(updatedProfile)
+    const updatedData = updateStudentProfile(data, user.username, updatedProfile)
+    const savedUser = updatedData.users.find((item) => item.username === user.username)
+    const savedProfile = createStudentProfile(savedUser, updatedData.users, updatedData.classes)
+    setData(updatedData)
+    setDraft(savedProfile)
     setIsEditing(false)
+    setImageSelectedForUpload(false)
     setMessage('Your profile was saved in this browser.')
+  }
+
+  function chooseProfileImage(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setError('Choose a PNG, JPEG, or WebP image.')
+      return
+    }
+    if (file.size > 1024 * 1024) {
+      setError('Choose an image smaller than 1 MB.')
+      return
+    }
+
+    const reader = new FileReader()
+    reader.onerror = () => setError('The selected image could not be read. Please try another file.')
+    reader.onload = () => {
+      if (typeof reader.result !== 'string' || !isStudentProfileImage(reader.result)) {
+        setError('The selected image could not be saved. Please choose another image.')
+        return
+      }
+      setError('')
+      setMessage('')
+      setDraft((current) => ({ ...current, image: reader.result }))
+      setImageSelectedForUpload(true)
+    }
+    reader.readAsDataURL(file)
   }
 
   function cancelEdit() {
     setDraft(profile)
     setIsEditing(false)
+    setImageSelectedForUpload(false)
     setError('')
   }
 
@@ -1667,6 +1839,32 @@ function StudentProfilePage({ data, setData, user, records, subjects }) {
         </div>
         {isEditing ? (
           <form className="student-profile-form" onSubmit={saveProfile}>
+            <div className="profile-image-field">
+              <span className="profile-image-label">Profile image</span>
+              <div className="profile-image-control">
+                <img alt="Profile image preview" className="profile-image-preview" src={draft.image} />
+                <div>
+                  {profile.imageUploaded ? (
+                    <p className="profile-image-lock">Image upload is locked after your first upload.</p>
+                  ) : imageSelectedForUpload ? (
+                    <p className="profile-image-lock">Image selected. Save to lock it, or cancel to choose another.</p>
+                  ) : (
+                    <>
+                      <label className="button button-secondary profile-image-upload">
+                        Upload image
+                        <input
+                          accept="image/png,image/jpeg,image/webp"
+                          aria-label="Upload profile image"
+                          onChange={chooseProfileImage}
+                          type="file"
+                        />
+                      </label>
+                      <p className="profile-image-help">PNG, JPEG, or WebP · up to 1 MB · one-time upload</p>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
             <label>Roll number<input maxLength="30" onChange={(event) => setDraft({ ...draft, rollNo: event.target.value })} required value={draft.rollNo} /></label>
             <label>Email<input autoComplete="email" onChange={(event) => setDraft({ ...draft, email: event.target.value })} required type="email" value={draft.email} /></label>
             <label>Department<input maxLength="100" onChange={(event) => setDraft({ ...draft, department: event.target.value })} required value={draft.department} /></label>

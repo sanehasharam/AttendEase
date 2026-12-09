@@ -8,8 +8,9 @@ AttendEase is a role-based attendance management demo built as a React single-pa
 - **Institution management:** manage people, classes, subjects, and faculty assignments; review institution-wide attendance insights.
 - **Attendance sessions:** faculty select a class and subject, mark attendance, and edit saved sessions without creating duplicate sessions.
 - **Attendance analytics and alerts:** subject and monthly summaries, class-level insights, low-attendance alerts, and a 75% shortage calculator.
-- **Student profiles:** editable roll number, email, department, semester, profile images, assigned subjects, and attendance summary.
+- **Student profiles:** editable roll number, email, department, semester, assigned subjects, and attendance summary. Students may upload one PNG, JPEG, or WebP profile image (up to 1 MB); it is locked after saving.
 - **Notifications and shared state:** Context-backed authentication and theme state, plus persistent notifications for attendance changes, eligibility thresholds, and correction decisions.
+- **Browser attendance alerts:** Students can opt in to desktop notifications for low attendance (below 75%) and warning-range attendance (75% to under 80%); alert states are saved locally to avoid repeats.
 - **People search and class analytics:** debounced directory search across name, user ID, email, and department; sortable and filterable class-performance insights.
 - **Local profile management:** student profile changes are saved alongside the demo data in browser `localStorage`; no separate API server is required.
 - **History and reports:** filter attendance by subject, date range, month, status, and search text; export the filtered report as CSV or PDF.
@@ -25,6 +26,7 @@ AttendEase is a role-based attendance management demo built as a React single-pa
 - jsPDF and jsPDF-AutoTable for PDF reports
 - Oxlint for linting
 - Browser `localStorage` for local demo persistence
+- JavaScript Notification API for optional student attendance alerts
 
 Use Node.js 20.19 or later in the 20.x line, or 22.12 or later in the 22.x line, with npm.
 
@@ -39,7 +41,7 @@ npm.cmd --prefix attendease-react run dev
 
 Open the local URL printed by Vite (by default, <http://localhost:5173/>). PowerShell users can use `npm.cmd` if the `npm` command is blocked by script execution policy. On macOS or Linux, replace `npm.cmd` with `npm`.
 
-The complete demo, including student profile management, can be deployed as a static site on GitHub Pages. Profile fields, accounts, attendance, correction requests, notifications, and preferences remain local to each browser in `localStorage`; no separate backend deployment is required. This is not server-side authentication or shared institutional storage.
+The complete demo, including student profile management and optional browser notifications, can be deployed as a static site on GitHub Pages. Profile fields, accounts, attendance, correction requests, notifications, and preferences remain local to each browser in `localStorage`; no separate backend deployment is required. Browser alerts require permission and a browser that supports the Notification API. This is not server-side authentication or shared institutional storage.
 
 To check the production bundle and lint the source:
 
