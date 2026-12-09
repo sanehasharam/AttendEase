@@ -2929,40 +2929,30 @@ tbody tr:hover {
   font-size: 12px;
 }
 
-.profile-image-field {
-  display: grid;
-  gap: 8px;
-  grid-column: 1 / -1;
-}
-
-.profile-image-label {
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
-.profile-image-control {
+.student-profile-header-actions {
   display: flex;
-  align-items: center;
-  gap: 15px;
-  min-height: 92px;
-  padding: 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 11px;
-  background: var(--surface-raised);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  margin-left: auto;
 }
 
-.profile-image-preview {
-  width: 68px;
-  height: 68px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  object-fit: cover;
+.profile-image-upload-group {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
 }
 
 .profile-image-upload {
   position: relative;
+  display: inline-flex;
   overflow: hidden;
   cursor: pointer;
+}
+
+.profile-image-upload:focus-within {
+  outline: 2px solid rgba(112, 152, 224, 0.6);
+  outline-offset: 2px;
 }
 
 .profile-image-upload input {
@@ -2976,7 +2966,7 @@ tbody tr:hover {
 
 .profile-image-help,
 .profile-image-lock {
-  margin: 7px 0 0;
+  margin: 0;
   color: var(--text-muted);
   font-size: 11px;
   line-height: 1.5;
@@ -3121,7 +3111,10 @@ tbody tr:hover {
     height: 68px;
   }
 
-  .student-profile-heading > button {
+  .student-profile-header-actions {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
     width: 100%;
     margin-left: 0;
   }
@@ -3129,10 +3122,6 @@ tbody tr:hover {
   .student-profile-form {
     grid-template-columns: 1fr;
     padding: 18px;
-  }
-
-  .profile-image-field {
-    grid-column: auto;
   }
 
   .analytics-table-filters {

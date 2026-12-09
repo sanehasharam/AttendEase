@@ -1797,6 +1797,7 @@ function StudentProfilePage({ data, setData, user, records, subjects }) {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
+    setIsEditing(true)
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
       setError('Choose a PNG, JPEG, or WebP image.')
       return
@@ -1833,38 +1834,32 @@ function StudentProfilePage({ data, setData, user, records, subjects }) {
       <PageHeading eyebrow="STUDENT ACCOUNT" title="My profile" description="Review your student information and attendance summary." />
       <section className="panel student-profile-card">
         <div className="student-profile-heading">
-          <img alt={`${user.name}'s profile`} className="student-profile-image" src={profile.image} />
+          <img alt={`${user.name}'s profile`} className="student-profile-image" src={isEditing ? draft.image : profile.image} />
           <div><h2>{user.name}</h2><p>{profile.email}</p><RoleBadge role={user.role} /></div>
-          {!isEditing && <button className="button button-secondary" onClick={() => { setError(''); setMessage(''); setIsEditing(true) }} type="button">Edit profile</button>}
+          <div className="student-profile-header-actions">
+            {profile.imageUploaded ? (
+              <p className="profile-image-lock">Profile image upload is locked.</p>
+            ) : imageSelectedForUpload ? (
+              <p className="profile-image-lock">Image selected. Save to lock it, or cancel to choose another.</p>
+            ) : (
+              <div className="profile-image-upload-group">
+                <label className="button button-secondary profile-image-upload">
+                  Upload image
+                  <input
+                    accept="image/png,image/jpeg,image/webp"
+                    aria-label="Upload profile image"
+                    onChange={chooseProfileImage}
+                    type="file"
+                  />
+                </label>
+                <p className="profile-image-help">PNG, JPEG, or WebP · up to 1 MB · one-time upload</p>
+              </div>
+            )}
+            {!isEditing && <button className="button button-secondary" onClick={() => { setError(''); setMessage(''); setIsEditing(true) }} type="button">Edit profile</button>}
+          </div>
         </div>
         {isEditing ? (
           <form className="student-profile-form" onSubmit={saveProfile}>
-            <div className="profile-image-field">
-              <span className="profile-image-label">Profile image</span>
-              <div className="profile-image-control">
-                <img alt="Profile image preview" className="profile-image-preview" src={draft.image} />
-                <div>
-                  {profile.imageUploaded ? (
-                    <p className="profile-image-lock">Image upload is locked after your first upload.</p>
-                  ) : imageSelectedForUpload ? (
-                    <p className="profile-image-lock">Image selected. Save to lock it, or cancel to choose another.</p>
-                  ) : (
-                    <>
-                      <label className="button button-secondary profile-image-upload">
-                        Upload image
-                        <input
-                          accept="image/png,image/jpeg,image/webp"
-                          aria-label="Upload profile image"
-                          onChange={chooseProfileImage}
-                          type="file"
-                        />
-                      </label>
-                      <p className="profile-image-help">PNG, JPEG, or WebP · up to 1 MB · one-time upload</p>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
             <label>Roll number<input maxLength="30" onChange={(event) => setDraft({ ...draft, rollNo: event.target.value })} required value={draft.rollNo} /></label>
             <label>Email<input autoComplete="email" onChange={(event) => setDraft({ ...draft, email: event.target.value })} required type="email" value={draft.email} /></label>
             <label>Department<input maxLength="100" onChange={(event) => setDraft({ ...draft, department: event.target.value })} required value={draft.department} /></label>
